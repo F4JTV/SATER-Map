@@ -49,7 +49,10 @@ step "Checking prerequisites"
 [ -f "$SRC_DIR/CMakeLists.txt" ] || die "Run this from the project directory."
 
 SM_DEPS_MODE="$DO_DEPS"
-SM_EXTRA_DEPS="dpkg-dev"     # dpkg-shlibdeps, to work out the dependencies
+# dpkg-shlibdeps, and file, with which CPack picks the binaries to give
+# it: together they work out the package's dependencies.  file comes with
+# a desktop system, not with a minimal one (a container).
+SM_EXTRA_DEPS="dpkg-dev file"
 [ "$DO_CHECK" -eq 1 ] && SM_EXTRA_DEPS="$SM_EXTRA_DEPS lintian"
 sm_install_deps || true
 
@@ -58,6 +61,7 @@ command -v ninja >/dev/null 2>&1 || die "ninja missing: sudo apt install ninja-b
 command -v cpack >/dev/null 2>&1 || die "cpack missing: it ships with cmake"
 command -v dpkg-shlibdeps >/dev/null 2>&1 || \
     die "dpkg-shlibdeps missing: sudo apt install dpkg-dev"
+command -v file >/dev/null 2>&1 || die "file missing (CPack needs it for the dependencies): sudo apt install file"
 command -v gzip >/dev/null 2>&1 || die "gzip missing: sudo apt install gzip"
 
 VERSION="$(sed -n 's/^project(SaterMap VERSION \([0-9.]*\).*/\1/p' "$SRC_DIR/CMakeLists.txt" | head -1)"
