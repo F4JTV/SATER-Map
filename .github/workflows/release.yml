@@ -48,6 +48,13 @@ concurrency:
 
 env:
   QT_VERSION: '6.11.2'
+  # aqtinstall 3.3.0, the latest on PyPI, does not know where Qt 6.11 for
+  # Windows is: from 6.11, qt.io keeps each Windows compiler in a folder of
+  # its own (qt6_6112/qt6_6112_msvc2022_64), and 3.3.0 looks in
+  # qt6_6112/qt6_6112 ("Failed to locate XML data for Qt version").  The
+  # fix (aqtinstall pull request #1000) is in its repository, not yet
+  # released: this commit of it, until a release after 3.3.0 replaces it.
+  AQT_PACKAGE: 'git+https://github.com/miurahr/aqtinstall@4c759852b1108cc801d8e24979136b895b5155d4'
   # The NDK Qt 6.11 for Android was built with: any other one gives
   # undefined symbols at link time.
   NDK_VERSION: '27.2.12479018'
@@ -187,7 +194,7 @@ jobs:
       - name: Qt ${{ env.QT_VERSION }}, CMake and Ninja
         run: |
           python3 -m venv /opt/tools
-          /opt/tools/bin/pip install --quiet aqtinstall cmake ninja
+          /opt/tools/bin/pip install --quiet "$AQT_PACKAGE" cmake ninja
           /opt/tools/bin/aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -O /opt/Qt
           echo "/opt/tools/bin" >> "$GITHUB_PATH"
 
@@ -215,7 +222,7 @@ jobs:
       - name: Qt ${{ env.QT_VERSION }}
         run: |
           python3 -m venv "$RUNNER_TEMP/tools"
-          "$RUNNER_TEMP/tools/bin/pip" install --quiet aqtinstall
+          "$RUNNER_TEMP/tools/bin/pip" install --quiet "$AQT_PACKAGE"
           "$RUNNER_TEMP/tools/bin/aqt" install-qt mac desktop "$QT_VERSION" clang_64 -O "$RUNNER_TEMP/Qt"
 
       - name: Build, bundle, disk image
@@ -241,7 +248,8 @@ jobs:
       - name: Qt ${{ env.QT_VERSION }}
         shell: pwsh
         run: |
-          python -m pip install --quiet aqtinstall
+          python -m pip install --quiet $env:AQT_PACKAGE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m aqt install-qt windows desktop $env:QT_VERSION win64_msvc2022_64 -O C:\Qt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -274,20 +282,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Check the signing secrets
+      # Before anything is downloaded: a key that cannot sign stops the job
+      # in seconds, with what is wrong with it (README.md, "Releases").
+      - name: Check the signing key
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: |
-          missing=""
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS; do
-            [ -n "${!name}" ] || missing="$missing $name"
-          done
-          if [ -n "$missing" ]; then
-            echo "::error::Repository secrets missing:$missing. README.md, section Releases, says how to make them."
-            exit 1
-          fi
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          CHECK_ONLY: '1'
+        run: bash scripts/ci/android_release.sh
 
       # Qt 6.11 for Android wants JDK 21 (Gradle 9, Android Gradle Plugin 9).
       - name: JDK 21
@@ -298,41 +302,27 @@ jobs:
       - name: Qt ${{ env.QT_VERSION }} for Android, and its host Qt
         run: |
           python3 -m venv "$RUNNER_TEMP/tools"
-          "$RUNNER_TEMP/tools/bin/pip" install --quiet aqtinstall
+          "$RUNNER_TEMP/tools/bin/pip" install --quiet "$AQT_PACKAGE"
           "$RUNNER_TEMP/tools/bin/aqt" install-qt linux desktop "$QT_VERSION" linux_gcc_64 -O "$HOME/Qt"
           "$RUNNER_TEMP/tools/bin/aqt" install-qt linux android "$QT_VERSION" android_arm64_v8a -O "$HOME/Qt"
 
-      - name: Android SDK platform, build tools and NDK
+      - name: Android SDK platform, build tools and NDK; patch (Dire Wolf's sources)
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends patch
           sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdkmanager" --licenses > /dev/null || true
           "$sdkmanager" "platforms;android-36" "build-tools;35.0.0" "ndk;$NDK_VERSION"
 
-      - name: Signing key
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: |
-          keystore="$RUNNER_TEMP/satermap.keystore"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode --ignore-garbage > "$keystore"
-          # A wrong password or alias said here, not deep in Gradle's output.
-          if ! keytool -list -keystore "$keystore" -storepass "$STORE_PASS" -alias "$KEY_ALIAS" > /dev/null; then
-            echo "::error::The keystore does not open with ANDROID_KEYSTORE_PASSWORD, or has no key ANDROID_KEY_ALIAS."
-            exit 1
-          fi
-          echo "KEYSTORE=$keystore" >> "$GITHUB_ENV"
-
+      # The key checked first (what is wrong with it said plainly), then
+      # build_android.sh; the decoded keystore removed in any case.
       - name: Build and sign
         env:
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
-        run: bash ./build_android.sh
-
-      - name: Remove the key
-        if: always()
-        run: rm -f "$RUNNER_TEMP/satermap.keystore"
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: bash scripts/ci/android_release.sh
 
       - uses: actions/upload-artifact@v7
         with:
