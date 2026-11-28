@@ -34,6 +34,7 @@
 #include "i18n/Translator.h"
 #include "map/MapView.h"
 #include "map/TileManager.h"
+#include "platform/Portable.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -48,6 +49,7 @@
 #include <QPainter>
 #include <QRegularExpression>
 #include <QSet>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTcpServer>
@@ -1786,6 +1788,69 @@ private slots:
     // login says why, and is not tried again at once; a line longer than
     // any server sends is dropped to its end, not read from its middle;
     // every digipeater up to the star is marked repeated in the frame.
+    // A portable copy (portable.txt beside the program) keeps its presets,
+    // mission, tiles and cache beside it; an ordinary one does not.
+    void portableCopy()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QSettings().remove(QStringLiteral("map/tilesDir"));
+        {
+            portable::setRootForTesting(dir.path());
+            Mission m;
+            QCOMPARE(m.dataDir(), dir.filePath(QStringLiteral("data")));
+            QCOMPARE(m.tilesDir(), dir.filePath(QStringLiteral("tiles")));
+            QCOMPARE(m.presets()->filePath(), dir.filePath(QStringLiteral("data/station_presets.json")));
+            m.saveNow();
+            QVERIFY(QFileInfo::exists(dir.filePath(QStringLiteral("data/autosave.json"))));
+        }
+        portable::setRootForTesting(QString());
+        Mission ordinary;
+        QVERIFY(!ordinary.dataDir().startsWith(dir.path()));
+        QVERIFY(!ordinary.tilesDir().startsWith(dir.path()));
+    }
+
+    // Quit: every port closed at once, the settings left as they were (the
+    // next start connects again), the callback once all has stopped, and
+    // nothing active from then on.
+    void aprsShutdown()
+    {
+        QTcpServer tnc;
+        QVERIFY(tnc.listen(QHostAddress::LocalHost));
+        {
+            Mission m;
+            AprsLink *aprs = m.aprs();
+            aprs->setKissHost(QStringLiteral("127.0.0.1"));
+            aprs->setKissPort(tnc.serverPort());
+            aprs->setKissEnabled(true);
+            QTRY_VERIFY(tnc.hasPendingConnections() || tnc.waitForNewConnection(50));
+            QTcpSocket *peer = tnc.nextPendingConnection();
+            QTRY_COMPARE(aprs->kissState(), QStringLiteral("connected"));
+            QVERIFY(aprs->active());
+            int done = 0;
+            aprs->shutdown([&done]() { ++done; });
+            QVERIFY(aprs->isShutDown());
+            QVERIFY(!aprs->active());
+            QVERIFY(!aprs->canSend());
+            QCOMPARE(aprs->kissState(), QStringLiteral("off"));
+            QTRY_COMPARE(done, 1);
+            QTRY_COMPARE(peer->state(), QAbstractSocket::UnconnectedState);
+            // Neither a change now nor the end of the mission writes the
+            // ports off into the settings.
+            aprs->setRfPath(QStringLiteral("WIDE2-2"));
+            QTest::qWait(50);
+            QCOMPARE(done, 1);
+            QCOMPARE(QSettings().value(QStringLiteral("aprs/kissEnabled")).toBool(), true);
+        }
+        QCOMPARE(QSettings().value(QStringLiteral("aprs/kissEnabled")).toBool(), true);
+        QCOMPARE(QSettings().value(QStringLiteral("aprs/path")).toString(), QStringLiteral("WIDE1-1,WIDE2-1"));
+        // The next start connects again.
+        Mission next;
+        QVERIFY(next.aprs()->kissEnabled());
+        QTRY_VERIFY(tnc.hasPendingConnections() || tnc.waitForNewConnection(50));
+        next.aprs()->setKissEnabled(false);
+    }
+
     void aprsRobustness()
     {
         using namespace sater::aprs;
@@ -2131,6 +2196,53 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(int(again.state()), int(AprsPort::State::Connected), 10000);
         again.setEnabled(false);
         QTRY_VERIFY_WITH_TIMEOUT(again.idle(), 15000);
+    }
+
+    // Quit with the modem on and a bearing on the air: the frame goes out
+    // whole, then the core stops, then the end; the modem stays on in the
+    // settings.
+    void modemShutdown()
+    {
+        using namespace sater::aprs;
+        QTemporaryDir dir(QStringLiteral("/tmp/smXXXXXX"));
+        QVERIFY(dir.isValid());
+        const QString conf = dir.filePath(QStringLiteral("tx.conf"));
+        {
+            QFile f(conf);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+            f.write(QStringLiteral("ADEVICE null file:FILE=%1\nARATE 44100\nACHANNELS 1\nCHANNEL 0\nMYCALL F4AAA-7\n"
+                                   "MODEM 1200\nTXDELAY 30\nTXTAIL 10\n").arg(dir.filePath(QStringLiteral("t"))).toUtf8());
+        }
+        Packet out;
+        out.source = QStringLiteral("F4AAA-7");
+        out.destination = QStringLiteral("APZSAT");
+        out.info = QByteArray(":F1BBB    :") + QByteArray(120, 'x');   // about 1 s on the air
+        {
+            Mission m;
+            AprsLink *aprs = m.aprs();
+            aprs->modem()->setConfigFile(conf);
+            aprs->setModemEnabled(true);
+            QTRY_COMPARE_WITH_TIMEOUT(aprs->modemState(), QStringLiteral("connected"), 10000);
+            QVERIFY(aprs->modem()->send(out));
+            QTRY_VERIFY_WITH_TIMEOUT(aprs->modemTransmitting(), 10000);
+            QElapsedTimer t;
+            t.start();
+            bool done = false;
+            bool keyedAtEnd = true;
+            aprs->shutdown([&]() { done = true; keyedAtEnd = aprs->modemTransmitting(); });
+            QVERIFY(!aprs->active());
+            QTRY_VERIFY_WITH_TIMEOUT(done, 8000);
+            QVERIFY(!keyedAtEnd);
+            QVERIFY(aprs->modem()->idle());
+            QVERIFY(t.elapsed() < 6000);
+            QVERIFY(QFileInfo(dir.filePath(QStringLiteral("t"))).size() > 44100);   // the frame, whole
+            QCOMPARE(QSettings().value(QStringLiteral("aprs/modemEnabled")).toBool(), true);
+        }
+        // Off again for the tests that follow.
+        Mission next;
+        next.aprs()->modem()->setConfigFile(conf);
+        next.aprs()->setModemEnabled(false);
+        QTRY_VERIFY_WITH_TIMEOUT(next.aprs()->modem()->idle(), 15000);
     }
 #endif
 

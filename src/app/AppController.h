@@ -31,6 +31,10 @@ class AppController : public QObject
     // Android: exempt from battery optimisation, so that APRS keeps its
     // network with the screen off (always true elsewhere).
     Q_PROPERTY(bool backgroundAllowed READ backgroundAllowed NOTIFY backgroundChanged)
+    // The application is ending: quit() was asked (APRS is being closed
+    // before the end), or Qt's own quit is under way (on Android, the
+    // activity going away).  The window's closing is then no back gesture.
+    Q_PROPERTY(bool quitting READ quitting NOTIFY quittingChanged)
 
 public:
     explicit AppController(QObject *parent = nullptr);
@@ -58,12 +62,23 @@ public:
     Q_INVOKABLE void allowBackground();
     // Called when the application comes to the foreground.
     void activated();
+    // Quit cleanly (the menu, the back gesture on the map, and on Android
+    // the notification's Quit button or a swipe off the recent tasks):
+    // quitRequested once, which main() answers by closing APRS, saving and
+    // ending the program.
+    Q_INVOKABLE void quit();
+    bool quitting() const { return m_quitting; }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 signals:
     void themeChanged();
     void languageChanged();
     void keepScreenOnChanged();
     void backgroundChanged();
+    void quittingChanged();
+    void quitRequested();
 
 private:
     void applyLanguage();
@@ -72,6 +87,7 @@ private:
     QString m_language = QStringLiteral("auto");
     bool m_keepScreenOn = false;
     bool m_installed = false;
+    bool m_quitting = false;
     CatalogTranslator *m_translator = nullptr;
     QPointer<QQmlEngine> m_engine;
 };

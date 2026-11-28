@@ -13,6 +13,10 @@
 
 #include <QString>
 
+#include <functional>
+
+class QObject;
+
 namespace androidui {
 
 // Hide the system bars.  Called at start and whenever the application
@@ -28,8 +32,9 @@ void haptic();
 // during a mission must not go dark).
 void setKeepScreenOn(bool on);
 
-// Hand the application context to the Java helpers (DeviceServices.java);
-// once, at start.
+// Hand the application context to the Java helpers (DeviceServices.java),
+// and register the native method KeepAliveService.java calls to have the
+// application quit; once, at start.
 void installServices();
 
 // The foreground service that keeps the process running minimised or
@@ -39,9 +44,22 @@ void installServices();
 // only for an application on screen: while hidden only a stop goes out,
 // the rest waits for the next call with the application back.  Calls that
 // change nothing are not sent; with check, what runs is compared with
-// what is wanted (after the system stopped the service, say).
+// what is wanted (after the system stopped the service, say).  quitLabel
+// names the notification's button that quits the application.
 void keepRunning(bool on, bool microphone, const QString &title, const QString &text, const QString &channel,
-                 bool check = false);
+                 const QString &quitLabel, bool check = false);
+
+// What runs when the system side asks the application to quit: the
+// notification's Quit button, or the application swiped away from the
+// recent tasks.  Called on context's thread (queued); none once context is
+// gone or the handler cleared (an empty handler: at the end of the event
+// loop, the application ending already).
+void setQuitHandler(QObject *context, std::function<void()> handler);
+
+// The end of the application on Android: the activity finished and its
+// task taken off the recent applications, in the background too.  Nothing
+// elsewhere.
+void finishTask();
 
 // The exemption from battery optimisation (Doze would cut the network
 // with the screen off): granted, and the system's dialog asking for it.

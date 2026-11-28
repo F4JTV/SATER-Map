@@ -7,6 +7,7 @@
 #include "TileManager.h"
 
 #include "core/TileProviders.h"
+#include "platform/Portable.h"
 
 #include <algorithm>
 #include <QBuffer>
@@ -82,7 +83,9 @@ TileManager::TileManager(QObject *parent)
 {
     m_memory.setMaxCost(kMemoryKb);
     auto *cache = new QNetworkDiskCache(&m_net);
-    QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    // A portable copy keeps its cache beside it too.
+    QString dir = portable::root();
+    dir = dir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation) : dir + QStringLiteral("/cache");
     if (dir.isEmpty()) dir = QDir::tempPath() + QStringLiteral("/SATER_Map");
     cache->setCacheDirectory(dir + QStringLiteral("/http-tiles"));
     cache->setMaximumCacheSize(kHttpCacheBytes);

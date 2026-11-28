@@ -16,6 +16,7 @@
 #endif
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QSettings>
 #include <QTimer>
 
@@ -102,6 +103,8 @@ void AprsLink::loadSettings()
 
 void AprsLink::saveSettings() const
 {
+    // Closed for the quit: the ports are off now, but on in the settings.
+    if (m_shutDown) return;
     QSettings s;
     s.beginGroup(QStringLiteral("aprs"));
     s.setValue(QStringLiteral("callsign"), m_myCallsign);
@@ -388,7 +391,48 @@ bool AprsLink::canSend() const
 
 bool AprsLink::active() const
 {
+    if (m_shutDown) return false;
     return m_is->enabled() || m_kiss->enabled() || (modemAvailable() && m_modemEnabled);
+}
+
+void AprsLink::shutdown(std::function<void()> done, int timeoutMs)
+{
+    if (!m_shutDown) {
+        saveSettings();
+        m_shutDown = true;
+        m_is->setEnabled(false);
+        m_kiss->setEnabled(false);
+        emit stateChanged();
+    }
+    // The modem: a bearing on the air, or waiting for the channel, goes out
+    // first; then the core stops, which takes a moment.
+    auto *timer = new QTimer(this);
+    timer->setInterval(20);
+    QElapsedTimer clock;
+    clock.start();
+    const auto step = [this, timer, clock, timeoutMs, done]() {
+        if (!modemStopped(clock.elapsed() >= timeoutMs)) return;
+        timer->stop();
+        timer->deleteLater();
+        if (done) done();
+    };
+    connect(timer, &QTimer::timeout, this, step);
+    timer->start();
+}
+
+bool AprsLink::modemStopped(bool late)
+{
+#ifdef SATER_MODEM
+    if (m_modem->enabled()) {
+        if (!late && (m_modem->transmitting() || m_modem->queuedFrames() > 0)) return false;
+        m_modem->setEnabled(false);
+        emit stateChanged();
+    }
+    return late || m_modem->idle();
+#else
+    Q_UNUSED(late);
+    return true;
+#endif
 }
 
 // ---- team -------------------------------------------------------------------------------

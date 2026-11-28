@@ -29,6 +29,8 @@
 #include <QPointer>
 #include <QVariantList>
 
+#include <functional>
+
 class Mission;
 namespace sater::aprs {
 class AprsIsClient;
@@ -154,6 +156,13 @@ public:
     Q_INVOKABLE int addTeamFromStations();
     Q_INVOKABLE void clearLog();
 
+    // The application quits: every port closed, the settings kept as they
+    // are (on or off: the next start connects again), and done called once
+    // the built-in modem has sent what it had queued and stopped, or after
+    // timeoutMs whatever it is doing.  From then on nothing is active.
+    void shutdown(std::function<void()> done, int timeoutMs = 4000);
+    bool isShutDown() const { return m_shutDown; }
+
     // A packet as if received (the ports call it; so do the tests).
     void handlePacket(const sater::aprs::Packet &packet, const QString &via);
     // The ports, for the tests.
@@ -172,6 +181,9 @@ private:
     void applyLogin();
     void applyModemSettings(const sater::aprs::ModemSettings &s);
     void addLog(const QString &kind, const QString &text);
+    // shutdown(): the modem's queued frames sent (unless late), then its
+    // core stopped; true once there is nothing left to wait for.
+    bool modemStopped(bool late);
     // Note a report as received (or sent); false if it already was.
     bool remember(const sater::aprs::DfReport &report);
     QStringList pathList() const;
@@ -188,5 +200,6 @@ private:
     QString m_rfPath = QStringLiteral("WIDE1-1,WIDE2-1");
     QVariantList m_log;
     int m_received = 0;
+    bool m_shutDown = false;            // shutdown(): the settings stay as saved then
     QHash<QString, qint64> m_seen;      // packet -> when, msecs (duplicates by RF and APRS-IS)
 };

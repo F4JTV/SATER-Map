@@ -10,7 +10,40 @@
  */
 #include "AndroidUi.h"
 
+#include <QMetaObject>
+#include <QMutex>
+#include <QObject>
+#include <QPointer>
 #include <QtGlobal>
+
+namespace {
+
+// The quit handler (setQuitHandler), reached from Java's threads.
+QMutex g_quitMutex;
+QPointer<QObject> g_quitContext;
+std::function<void()> g_quitHandler;
+bool g_ending = false;          // the handler cleared: the application is ending already
+
+// Queued to the handler's thread.  False when nothing will end the
+// application (no handler yet); true too once it is ending on its own.
+[[maybe_unused]] bool requestQuit()
+{
+    QMutexLocker lock(&g_quitMutex);
+    if (!g_quitContext || !g_quitHandler) return g_ending;
+    const std::function<void()> handler = g_quitHandler;
+    QMetaObject::invokeMethod(g_quitContext.data(), [handler]() { handler(); }, Qt::QueuedConnection);
+    return true;
+}
+
+} // namespace
+
+void androidui::setQuitHandler(QObject *context, std::function<void()> handler)
+{
+    QMutexLocker lock(&g_quitMutex);
+    if (!handler && g_quitHandler) g_ending = true;
+    g_quitContext = handler ? context : nullptr;
+    g_quitHandler = std::move(handler);
+}
 
 #ifdef Q_OS_ANDROID
 #include <QCoreApplication>
@@ -76,6 +109,14 @@ void androidui::setKeepScreenOn(bool on)
 namespace {
 const char *const kKeepAlive = "org/satermap/app/KeepAliveService";
 const char *const kDeviceServices = "org/satermap/app/DeviceServices";
+
+// KeepAliveService.nativeQuitRequested(): the notification's Quit button,
+// or the task swiped away.  On one of Android's threads.  True when the
+// application took the request (Java ends the process itself otherwise).
+jboolean JNICALL quitRequested(JNIEnv *, jclass)
+{
+    return requestQuit() ? JNI_TRUE : JNI_FALSE;
+}
 }
 
 void androidui::installServices()
@@ -83,10 +124,24 @@ void androidui::installServices()
     QJniObject context = QNativeInterface::QAndroidApplication::context();
     if (!context.isValid()) return;
     QJniObject::callStaticMethod<void>(kDeviceServices, "setContext", "(Landroid/content/Context;)V", context.object());
+    static const JNINativeMethod methods[] = {
+        {const_cast<char *>("nativeQuitRequested"), const_cast<char *>("()Z"), reinterpret_cast<void *>(quitRequested)},
+    };
+    QJniEnvironment env;
+    if (!env.registerNativeMethods(kKeepAlive, methods, 1))
+        qWarning("KeepAliveService.nativeQuitRequested could not be registered");
+}
+
+void androidui::finishTask()
+{
+    // Not through runOnAndroidMainThread(): Qt holds that back while the
+    // application is in the background (the notification's Quit button),
+    // and the activity would only end once back on screen.
+    QJniObject::callStaticMethod<void>(kDeviceServices, "finishTask", "()V");
 }
 
 void androidui::keepRunning(bool on, bool microphone, const QString &title, const QString &text, const QString &channel,
-                            bool check)
+                            const QString &quitLabel, bool check)
 {
     static int last = -1;            // -1 never, 0 off, 1 on, 2 on with the microphone
     const int want = on ? (microphone ? 2 : 1) : 0;
@@ -104,16 +159,17 @@ void androidui::keepRunning(bool on, bool microphone, const QString &title, cons
         return;
     }
     last = want;
-    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([on, microphone, title, text, channel] {
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([on, microphone, title, text, channel, quitLabel] {
         QJniObject context = QNativeInterface::QAndroidApplication::context();
         if (!context.isValid()) return;
         if (on) {
             QJniObject::callStaticMethod<void>(kKeepAlive, "start",
-                "(Landroid/content/Context;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                "(Landroid/content/Context;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
                 context.object(), jboolean(microphone),
                 QJniObject::fromString(title).object<jstring>(),
                 QJniObject::fromString(text).object<jstring>(),
-                QJniObject::fromString(channel).object<jstring>());
+                QJniObject::fromString(channel).object<jstring>(),
+                QJniObject::fromString(quitLabel).object<jstring>());
         } else {
             QJniObject::callStaticMethod<void>(kKeepAlive, "stop", "(Landroid/content/Context;)V", context.object());
         }
@@ -159,7 +215,8 @@ void androidui::hideSystemBars() {}
 void androidui::haptic() {}
 void androidui::setKeepScreenOn(bool) {}
 void androidui::installServices() {}
-void androidui::keepRunning(bool, bool, const QString &, const QString &, const QString &, bool) {}
+void androidui::finishTask() {}
+void androidui::keepRunning(bool, bool, const QString &, const QString &, const QString &, const QString &, bool) {}
 bool androidui::backgroundAllowed() { return true; }
 void androidui::requestBackground() {}
 bool androidui::notificationsAllowed() { return true; }

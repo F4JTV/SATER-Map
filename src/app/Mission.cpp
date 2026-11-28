@@ -18,6 +18,7 @@
 #include "core/Tr.h"
 #include "map/MapView.h"
 #include "map/TileManager.h"
+#include "platform/Portable.h"
 
 #include <algorithm>
 #include <QBuffer>
@@ -41,6 +42,8 @@ namespace {
 
 QString defaultDataDir()
 {
+    // A portable copy keeps the presets and the mission beside it.
+    if (const QString root = portable::root(); !root.isEmpty()) return root + QStringLiteral("/data");
 #if defined(Q_OS_ANDROID)
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
 #else
@@ -62,6 +65,7 @@ bool writableDir(const QString &dir)
 
 QString defaultTilesDir(const QString &dataDir)
 {
+    if (const QString root = portable::root(); !root.isEmpty()) return root + QStringLiteral("/tiles");
 #if defined(Q_OS_ANDROID)
     return dataDir + QStringLiteral("/tiles");
 #else

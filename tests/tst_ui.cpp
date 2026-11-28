@@ -751,6 +751,65 @@ private slots:
         noWarnings();
     }
 
+    // Last, since nothing here ends the program: Quit, from the phone's
+    // header and from its menu, asks the controller once - after a
+    // question while APRS is on - and a note waits over the window.
+    void quitLast()
+    {
+        m_app->setLanguage(QStringLiteral("fr"));
+        AprsLink *aprs = m_mission->aprs();
+        aprs->setKissHost(QStringLiteral("127.0.0.1"));
+        aprs->setKissPort(1);                    // nobody answers there
+        aprs->setKissEnabled(true);
+        QVERIFY(aprs->active());
+        m_mission->startTimer();
+        // The header with everything in it (APRS, the clock, Quit, the
+        // menu) on the narrowest phones.
+        for (const int w : {340, 360, 393}) {
+            resize(w, 740);
+            QTRY_VERIFY(item("phoneLayout"));
+            QTRY_VERIFY(item("headerAprs") && item("headerAprs")->isVisible());
+            QTRY_VERIFY(item("headerClock") && item("headerClock")->isVisible());
+            QTest::qWait(100);
+            checkFits(QStringLiteral("French phone header %1 px").arg(w));
+            QVERIFY(item("quitButton")->mapToScene(QPointF(item("quitButton")->width(), 0)).x() <= w);
+        }
+        resize(360, 740);
+        QSignalSpy asked(m_app, &AppController::quitRequested);
+        QObject *question = object("confirmDialog");
+        // The header's button, APRS on: asked first; "No" changes nothing.
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centre(item("quitButton")));
+        QTRY_VERIFY(question->property("opened").toBool());
+        QCOMPARE(question->property("title").toString(), QStringLiteral("Quitter SATER Map"));
+        QTest::qWait(150);
+        checkFits(QStringLiteral("French quit question"));
+        QMetaObject::invokeMethod(question, "reject");
+        QTRY_VERIFY(!question->property("visible").toBool());
+        QCOMPARE(asked.count(), 0);
+        QVERIFY(!m_app->quitting());
+        // The menu's item, the same question; "Yes" quits.
+        QObject *menu = object("mainMenu");
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centre(item("menuButton")));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        auto *quit = menu->findChild<QQuickItem *>(QStringLiteral("quitItem"));
+        QVERIFY(quit);
+        QCOMPARE(quit->property("text").toString(), QStringLiteral("Quitter"));
+        QMetaObject::invokeMethod(quit, "triggered");
+        QTRY_VERIFY(question->property("opened").toBool());
+        QMetaObject::invokeMethod(question, "accept");
+        QTRY_COMPARE(asked.count(), 1);
+        QVERIFY(m_app->quitting());
+        QObject *note = object("quittingPopup");
+        QVERIFY(note);
+        QTRY_VERIFY(note->property("opened").toBool());
+        QTest::qWait(150);
+        checkFits(QStringLiteral("French quitting note"));
+        m_app->quit();
+        QCOMPARE(asked.count(), 1);
+        aprs->setKissEnabled(false);
+        m_mission->resetTimer();
+    }
+
     void cleanupTestCase()
     {
         m_mission->newMission();

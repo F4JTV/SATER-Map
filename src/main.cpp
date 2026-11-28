@@ -18,6 +18,7 @@
 #include "map/MapView.h"
 #include "map/TileManager.h"
 #include "platform/AndroidUi.h"
+#include "platform/Portable.h"
 #include "platform/Screenshots.h"
 
 #include <QGuiApplication>
@@ -47,6 +48,9 @@ int main(int argc, char **argv)
     app.setApplicationVersion(QStringLiteral(SATER_VERSION));
     app.setWindowIcon(QIcon(QStringLiteral(":/assets/logo.png")));
     QQuickStyle::setStyle(QStringLiteral("Material"));
+    // A portable copy (portable.txt beside the program): its settings in
+    // an INI file beside it, before anything reads one.
+    portable::applySettingsLocation();
 
     qmlRegisterType<MapView>("SaterMap.Native", 1, 0, "MapView");
     qmlRegisterUncreatableType<Mission>("SaterMap.Native", 1, 0, "Mission", QStringLiteral("Use the mission object"));
@@ -81,7 +85,7 @@ int main(int argc, char **argv)
 #endif
         androidui::keepRunning(aprs->active(), microphone, SATER_TR("SATER Map: APRS on"),
                                SATER_TR("Bearings keep going out and coming in with the screen off."),
-                               SATER_TR("APRS in the background"), check);
+                               SATER_TR("APRS in the background"), SATER_TR("Quit"), check);
     };
     // Then, once, with the application on screen and the microphone
     // question settled (Android takes one request at a time and drops the
@@ -118,8 +122,25 @@ int main(int argc, char **argv)
         keepRunning(true);
         askOnce();
     });
-    QObject::connect(&app, &QCoreApplication::aboutToQuit, &app,
-                     [] { androidui::keepRunning(false, false, QString(), QString(), QString()); });
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [] {
+        androidui::setQuitHandler(nullptr, {});
+        androidui::keepRunning(false, false, QString(), QString(), QString(), QString());
+    });
+    // Quit (the menu, the back gesture on the map; on Android also the
+    // notification's Quit button and a swipe off the recent tasks): the
+    // mission saved, APRS closed - the modem sends what it had queued and
+    // stops - the background service stopped, and only then the end of
+    // the program, the activity and its task with it.  Nothing left for
+    // Qt's own shutdown to wait for.
+    QObject::connect(&controller, &AppController::quitRequested, &app, [aprs, &mission]() {
+        mission.saveNow();
+        aprs->shutdown([]() {
+            androidui::keepRunning(false, false, QString(), QString(), QString(), QString());
+            androidui::finishTask();
+            QCoreApplication::quit();
+        });
+    });
+    androidui::setQuitHandler(&controller, [&controller]() { controller.quit(); });
     // A bearing received while hidden: a notification.
     QObject::connect(&mission, &Mission::bearingReceived, &app,
                      [&app](const QString &callsign, double azimuth, double uncertainty) {

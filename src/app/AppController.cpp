@@ -34,6 +34,8 @@ AppController::AppController(QObject *parent)
     m_keepScreenOn = s.value(QStringLiteral("ui/keepScreenOn"), false).toBool();
     applyLanguage();
     androidui::setKeepScreenOn(m_keepScreenOn);
+    // QCoreApplication::quit(), whoever calls it: see eventFilter().
+    if (QCoreApplication *app = QCoreApplication::instance()) app->installEventFilter(this);
 }
 
 AppController::~AppController() = default;
@@ -122,6 +124,30 @@ void AppController::activated()
 bool AppController::backgroundAllowed() const
 {
     return androidui::backgroundAllowed();
+}
+
+bool AppController::eventFilter(QObject *watched, QEvent *event)
+{
+    // QCoreApplication::quit() closes the windows before the event loop
+    // ends, and gives up if one refuses.  On Android the window refuses
+    // its closing as the back gesture (on another page than the map, a
+    // menu open: those close first); Qt quits that way when the activity
+    // goes (the application swiped off the recent tasks), and that quit
+    // was lost - the process ran on in the background, APRS with it.
+    // Seen here first, the quit is known to the window's handler.
+    if (event->type() == QEvent::Quit && watched == QCoreApplication::instance() && !m_quitting) {
+        m_quitting = true;
+        emit quittingChanged();
+    }
+    return QObject::eventFilter(watched, event);
+}
+
+void AppController::quit()
+{
+    if (m_quitting) return;
+    m_quitting = true;
+    emit quittingChanged();
+    emit quitRequested();
 }
 
 void AppController::allowBackground()
