@@ -1,9 +1,12 @@
 # ============================================================================
 #  SATER Map - direction finding for SATER missions, C++/Qt 6 Quick
 #
-#  Linux (Ubuntu 24.04, Qt 6.4+):  ./build_linux.sh  (a package: ./make_deb.sh)
+#  Linux (Ubuntu 24.04, Qt 6.4+):  ./build_linux.sh  (a package: ./make_deb.sh,
+#                                  an AppImage: packaging/appimage/make_appimage.sh)
 #  Windows (Visual Studio, Qt 6):  build_all.bat     (x64 Native Tools prompt)
+#  macOS (Xcode, Qt 6.8+):         packaging/macos/make_dmg.sh
 #  Android (Qt 6.8+):              ./build_android.sh --install
+#  Every one of them at once, and the GitHub release: .github/workflows/release.yml
 # ============================================================================
 cmake_minimum_required(VERSION 3.21)
 
@@ -83,6 +86,7 @@ add_library(sater_core STATIC
     src/app/StationModel.cpp src/app/StationModel.h
     src/i18n/Translator.cpp src/i18n/Translator.h src/i18n/catalog_fr.inc
     src/platform/AndroidUi.cpp src/platform/AndroidUi.h
+    src/platform/Portable.cpp src/platform/Portable.h
     src/platform/Screenshots.cpp src/platform/Screenshots.h
 )
 target_include_directories(sater_core PUBLIC src)
@@ -183,6 +187,30 @@ target_link_libraries(sater-map PRIVATE sater_core)
 
 if(WIN32)
     set_target_properties(sater-map PROPERTIES WIN32_EXECUTABLE ON OUTPUT_NAME "SATER_Map")
+elseif(APPLE)
+    # "SATER Map.app": the icon (assets/logo.icns, written by
+    # scripts/make_icons.py) in its Resources, the bundle described by
+    # packaging/macos/Info.plist.in.  The oldest macOS it runs on is
+    # CMAKE_OSX_DEPLOYMENT_TARGET, given on the command line
+    # (packaging/macos/make_dmg.sh: Qt 6.11's own, macOS 13).
+    set(SATER_ICNS ${CMAKE_SOURCE_DIR}/assets/logo.icns)
+    set_source_files_properties(${SATER_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(sater-map PRIVATE ${SATER_ICNS})
+    if(CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(SATER_MACOS_MIN ${CMAKE_OSX_DEPLOYMENT_TARGET})
+    else()
+        set(SATER_MACOS_MIN 13.0)
+    endif()
+    set_target_properties(sater-map PROPERTIES
+        MACOSX_BUNDLE ON
+        OUTPUT_NAME "SATER Map"
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/packaging/macos/Info.plist.in
+        MACOSX_BUNDLE_BUNDLE_NAME "SATER Map"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "org.satermap.app"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_ICON_FILE "logo.icns"
+        MACOSX_BUNDLE_COPYRIGHT "SATER Map contributors, GPL-3.0-or-later")
 elseif(ANDROID)
     # The version code is what Android compares from one install to the
     # next: 3.0.0 -> 30000, 3.1.12 -> 30112.

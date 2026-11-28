@@ -130,7 +130,7 @@ ApplicationWindow {
             Action { text: qsTr("Generate &PDF report"); shortcut: "Ctrl+P"; onTriggered: window.generatePdf() }
             MenuSeparator {}
             Action { text: qsTr("&New mission"); onTriggered: window.newMission() }
-            Action { text: qsTr("&Quit"); shortcut: "Ctrl+Q"; onTriggered: Qt.quit() }
+            Action { text: qsTr("&Quit"); shortcut: "Ctrl+Q"; onTriggered: app.quit() }
         }
         AppMenu {
             title: qsTr("&Stations")
@@ -225,6 +225,15 @@ ApplicationWindow {
         confirmDialog.text = text
         confirmDialog.onYes = onYes
         confirmDialog.open()
+    }
+    // Quit from the phone (its header and menu, the back gesture on the
+    // map): asked first while APRS is on, since bearings then stop going
+    // out and coming in.
+    function askQuit() {
+        if (!mission.aprs.active) { app.quit(); return }
+        confirm(qsTr("Quit SATER Map"),
+                qsTr("APRS is on: bearings stop going out and coming in until SATER Map is started again."),
+                function() { app.quit() })
     }
 
     // One file dialog for every import and export.
@@ -402,10 +411,33 @@ ApplicationWindow {
 
     Toast { id: toast; objectName: "toast" }
 
-    // The phone's back gesture closes what is open before the application.
-    // Android only: on the desktop, closing the window must close it.
+    // Quit asked: APRS being closed (the modem may finish a frame) and the
+    // mission saved before the end; nothing more to do meanwhile.
+    Popup {
+        objectName: "quittingPopup"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        visible: app.quitting
+        modal: true
+        closePolicy: Popup.NoAutoClose
+        width: Math.min(implicitWidth, parent.width - 48)
+        padding: 20
+        background: Rectangle { radius: 8; color: window.mc.card; border.width: 1; border.color: window.mc.edge }
+        contentItem: Label {
+            text: qsTr("Closing APRS and saving the mission…")
+            wrapMode: Text.Wrap
+        }
+    }
+
+    // The phone's back gesture closes what is open; on the map, it quits
+    // as the menu does (APRS closed and the mission saved first).  Android
+    // only: on the desktop, closing the window must close it.  Nor while
+    // the application ends: Qt closes the window then, and a refusal would
+    // cancel the quit (AppController::eventFilter).
     onClosing: function(close) {
-        if (!app.android) return
-        if (layoutLoader.item && layoutLoader.item.back && layoutLoader.item.back()) close.accepted = false
+        if (!app.android || app.quitting) return
+        close.accepted = false
+        if (layoutLoader.item && layoutLoader.item.back && layoutLoader.item.back()) return
+        askQuit()
     }
 }

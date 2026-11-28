@@ -113,8 +113,12 @@ connections and the built-in modem's microphone alive; a bearing received
 meanwhile shows as a notification. The first time a connection is switched
 on, Android asks to allow notifications and to exempt SATER Map from
 battery saving, which would otherwise cut the network with the screen off
-(the APRS settings show it, with a button to ask again). Swiping SATER Map
-away from the recent applications quits it.
+(the APRS settings show it, with a button to ask again). The Quit button
+(the power symbol in the header, or the menu's last item, or Quit in the
+notification) ends it cleanly: APRS closed, the modem's frame on the air
+finished, the mission saved, the notification gone; it asks first while
+APRS is on. Swiping SATER Map away from the recent applications quits it
+too, and the back gesture on the map.
 
 A new mission starts with an empty list of operation callsigns; an imported
 mission brings its own, if it has one. This station's own reports, heard
@@ -144,11 +148,19 @@ build_all.bat
 ```
 
 Needs Visual Studio ("Desktop development with C++", which brings CMake and
-Ninja), Qt 6 for MSVC 64-bit (set `QT_DIR` at the top of `build_all.bat`;
-default `C:\Qt\6.11.2\msvc2022_64`) and Inno Setup 6 or 7. The result is
-`installer\output\SATER_Map-<version>-setup.exe`, bilingual English/French,
-with the Visual C++ runtime. Options: `/clean`, `/nobuild`, `/noinstaller`,
-`/test`.
+Ninja), Qt 6 for MSVC 64-bit (set `QT_DIR` at the top of `build_all.bat`, or
+before calling it; default `C:\Qt\6.11.2\msvc2022_64`) and Inno Setup 6 or 7.
+The results, in `installer\output`:
+
+- `SATER_Map-<version>-setup.exe`, the installer, bilingual English/French,
+  with the Visual C++ runtime;
+- `SATER_Map-<version>-portable-win64.zip`, the same program to unzip and run
+  from any folder (a USB stick): the Visual C++ runtime DLLs beside it, and a
+  `portable.txt` that makes SATER Map keep its settings (an INI file), presets,
+  mission and map tiles in that folder rather than in the user's folders and
+  the registry. Without `portable.txt` it behaves as an installed copy.
+
+Options: `/clean`, `/nobuild`, `/noinstaller`, `/noportable`, `/test`.
 
 The `.bat`, `.iss`, `.rc.in` and `.ps1` files must keep Windows line endings;
 `scripts/check_line_endings.sh` and `scripts/check_batch.py` check them.
@@ -174,6 +186,32 @@ completes Qt's manifest (the background service, the event loop kept
 running off screen, the splash screens). The application runs full screen; the system bars come back
 with a swipe from the edge.
 
+### macOS
+
+On a Mac with Xcode's command line tools, CMake, Ninja and Qt 6.8 or later
+from qt.io (the "macOS" build, universal):
+
+```bash
+packaging/macos/make_dmg.sh ~/Qt/6.11.2/macos
+```
+
+The result is `SATER_Map-<version>-macOS-universal.dmg`, for Apple silicon and
+Intel Macs, macOS 13 and later. The application is signed ad hoc, not with an
+Apple Developer ID, and not notarised: the first time, macOS refuses to open
+it until it is allowed in System Settings > Privacy & Security ("Open
+Anyway").
+
+### Other Linux distributions (AppImage)
+
+```bash
+packaging/appimage/make_appimage.sh ~/Qt/6.11.2/gcc_64
+```
+
+builds `SATER_Map-<version>-x86_64.AppImage`, Qt and its QML modules inside
+(linuxdeploy and its Qt plugin, downloaded by the script). It runs on the
+distributions at least as recent as the system it was built on; without an
+argument it uses the Qt in `PATH` (a distribution's Qt, for a try).
+
 ### The built-in modem elsewhere
 
 The modem is built into the Android application only (`SATER_MODEM`, on by
@@ -197,6 +235,67 @@ output (logcat on Android).
 `CMakeLists.txt` and adds the entry to `CHANGELOG.md` and the Debian
 changelog. The installer, the package and the APK (name and version code)
 follow it.
+
+## Releases (GitHub Actions)
+
+`.github/workflows/release.yml` builds every package and publishes them as a
+GitHub release. Set the version first (`./bump_version.sh x.y.z "change"`),
+commit, then push the tag:
+
+```bash
+git tag v3.0.1 && git push origin v3.0.1
+```
+
+The tag must be `v` followed by the version in `CMakeLists.txt`. The workflow
+can also be run by hand (Actions > Release > Run workflow): it then tags the
+commit with that version itself. It runs the tests, then builds:
+
+| System | File | Built |
+|---|---|---|
+| Windows 10/11 | `SATER_Map-<v>-setup.exe`, `SATER_Map-<v>-portable-win64.zip` | `build_all.bat`, Qt from qt.io |
+| Ubuntu 24.04, 26.04 | `sater-map_<v>_ubuntu24.04_amd64.deb`, `..._ubuntu26.04_amd64.deb` | in the distribution's container, with its Qt |
+| Other Linux (x86_64) | `SATER_Map-<v>-x86_64.AppImage` | on Ubuntu 22.04, Qt from qt.io |
+| macOS 13+ | `SATER_Map-<v>-macOS-universal.dmg` | Qt from qt.io, universal |
+| Raspberry Pi OS 12 and 13 | `sater-map_<v>_raspios-{bookworm,trixie}_{arm64,armhf}.deb` | in Debian's arm64 and armhf containers, emulated (QEMU) |
+| Android 9+ | `SATER_Map-<v>-arm64-v8a.apk` | `build_android.sh`, signed |
+
+with `SHA256SUMS.txt`, and the version's `CHANGELOG.md` entry as the notes.
+The Raspberry Pi packages are built under emulation and take an hour or
+more; the 32-bit ones need a Raspberry Pi 2 or later. Qt from qt.io is the
+version `QT_VERSION` at the top of the workflow.
+
+### The APK's signing key
+
+Android installs an update only if it is signed with the same key as the
+version installed. The workflow signs with the key `build_android.sh` made on
+the development PC (`~/.satermap-android.keystore`), given as four repository
+secrets (GitHub: Settings > Secrets and variables > Actions > New repository
+secret):
+
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | the keystore file in base64 (below) |
+| `ANDROID_KEYSTORE_PASSWORD` | the keystore's password (`satermap` unless `KEY_PASS` was set when it was made) |
+| `ANDROID_KEY_ALIAS` | the key's alias (`satermap` unless `KEY_ALIAS` was set) |
+| `ANDROID_KEY_PASSWORD` | the key's password; may be left out when it is the keystore's |
+
+The base64 text, on Linux (the GitHub CLI can set the secret directly):
+
+```bash
+base64 -w0 ~/.satermap-android.keystore > keystore.b64        # paste its content
+gh secret set ANDROID_KEYSTORE_BASE64 < keystore.b64          # or this
+rm keystore.b64
+keytool -list -keystore ~/.satermap-android.keystore          # shows the alias
+```
+
+On Windows (PowerShell):
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\.satermap-android.keystore")) | Set-Clipboard
+```
+
+Keep a copy of the keystore elsewhere: GitHub never shows a secret again, and
+a lost key means the next APK cannot update the installed one.
 
 ## Tests
 
@@ -225,12 +324,15 @@ sample mission into PNG files (`SATER_SCREENSHOT_LANG=fr` for French).
 
 ## Files
 
-| What | Windows | Linux | Android |
-|---|---|---|---|
-| Presets, saved mission | `%LOCALAPPDATA%\SATER_Map` | `~/.config/SATER_Map` | application storage |
-| Built-in modem's `direwolf.conf` (written from the settings) | - | `~/.local/share/SATER_Map` (with `SATER_MODEM`) | application storage |
-| Downloaded tiles | `<program>\tiles` | `~/.local/share/SATER_Map/tiles` | application storage |
-| Settings | registry `HKCU\Software\SATER_Map` | `~/.config/SATER_Map/SATER_Map.conf` | application storage |
+| What | Windows | Linux | macOS | Android |
+|---|---|---|---|---|
+| Presets, saved mission | `%LOCALAPPDATA%\SATER_Map` | `~/.config/SATER_Map` | `~/Library/Preferences/SATER_Map` | application storage |
+| Built-in modem's `direwolf.conf` (written from the settings) | - | `~/.local/share/SATER_Map` (with `SATER_MODEM`) | - | application storage |
+| Downloaded tiles | `<program>\tiles` | `~/.local/share/SATER_Map/tiles` | `~/Library/Application Support/SATER_Map/tiles` | application storage |
+| Settings | registry `HKCU\Software\SATER_Map` | `~/.config/SATER_Map/SATER_Map.conf` | a `SATER_Map` `.plist` in `~/Library/Preferences` | application storage |
+
+The portable Windows copy keeps all of it in its own folder: `settings\`,
+`data\`, `tiles\` and `cache\` beside the program.
 
 ## Licence
 

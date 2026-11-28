@@ -112,6 +112,10 @@ Canvas {
         case "close": line(0.2, 0.2, 0.8, 0.8); line(0.8, 0.2, 0.2, 0.8); break
         case "play": poly([0.24, 0.12, 0.84, 0.5, 0.24, 0.88], true); break
         case "stop": rect(0.2, 0.2, 0.6, 0.6, true); break
+        case "power":
+            c.beginPath(); c.arc(0.5 * s, 0.55 * s, 0.33 * s, -Math.PI / 2 + 0.62, Math.PI * 1.5 - 0.62, false); c.stroke()
+            line(0.5, 0.1, 0.5, 0.5)
+            break
         case "reset":
             c.beginPath(); c.arc(0.5 * s, 0.54 * s, 0.32 * s, -Math.PI * 0.6, Math.PI * 1.25, false); c.stroke()
             poly([0.26, 0.06, 0.48, 0.24, 0.22, 0.34], true)

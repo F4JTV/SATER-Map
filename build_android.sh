@@ -30,7 +30,10 @@
 #    ./build_android.sh --help
 #
 #  Paths and versions are variables below, each overridable from the
-#  environment (QT_VERSION=6.10.1 ./build_android.sh ...).
+#  environment (QT_VERSION=6.10.1 ./build_android.sh ...).  So is the
+#  signing key: KEYSTORE, KEY_ALIAS, KEY_PASS and STORE_PASS (the
+#  keystore's password, the key's by default) - the release workflow
+#  (.github/workflows/release.yml) passes them from the repository secrets.
 # ============================================================================
 set -uo pipefail
 
@@ -49,6 +52,7 @@ CMDLINE_TOOLS_URL="${CMDLINE_TOOLS_URL:-https://dl.google.com/android/repository
 KEYSTORE="${KEYSTORE:-$HOME/.satermap-android.keystore}"
 KEY_ALIAS="${KEY_ALIAS:-satermap}"
 KEY_PASS="${KEY_PASS:-satermap}"
+STORE_PASS="${STORE_PASS:-$KEY_PASS}"
 VENV="$SRC_DIR/.venv-android"
 PACKAGE="org.satermap.app"
 
@@ -115,7 +119,7 @@ if [ "$DO_SETUP" -eq 1 ]; then
     step "Signing key"
     if [ ! -f "$KEYSTORE" ]; then
         keytool -genkeypair -v -keystore "$KEYSTORE" -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 \
-            -validity 10000 -storepass "$KEY_PASS" -keypass "$KEY_PASS" -dname "CN=SATER Map" \
+            -validity 10000 -storepass "$STORE_PASS" -keypass "$KEY_PASS" -dname "CN=SATER Map" \
             || die "keytool failed."
         say "Created $KEYSTORE - keep it, updates must be signed with the same key."
     else
@@ -139,7 +143,7 @@ command -v git >/dev/null 2>&1 || die "git missing: sudo apt install git"
 command -v patch >/dev/null 2>&1 || die "patch missing: sudo apt install patch"
 # Every time: it clones only when the tree is missing, and applies any patch
 # a newer release added to a tree patched by an older one.
-"$SRC_DIR/scripts/fetch_direwolf.sh" >/dev/null || die "Could not fetch or patch the Dire Wolf sources (scripts/fetch_direwolf.sh)."
+bash "$SRC_DIR/scripts/fetch_direwolf.sh" >/dev/null || die "Could not fetch or patch the Dire Wolf sources (scripts/fetch_direwolf.sh)."
 VERSION="$(sed -n 's/^project(SaterMap VERSION \([0-9.]*\).*/\1/p' "$SRC_DIR/CMakeLists.txt" | head -1)"
 [ -n "$VERSION" ] || die "No version found in CMakeLists.txt."
 say "Version     $VERSION"
@@ -262,7 +266,7 @@ if [ "$DO_SIGN" -eq 1 ]; then
     [ -f "$KEYSTORE" ] || die "Signing key $KEYSTORE not found (run --setup, or --no-sign)."
     export QT_ANDROID_KEYSTORE_PATH="$KEYSTORE"
     export QT_ANDROID_KEYSTORE_ALIAS="$KEY_ALIAS"
-    export QT_ANDROID_KEYSTORE_STORE_PASS="$KEY_PASS"
+    export QT_ANDROID_KEYSTORE_STORE_PASS="$STORE_PASS"
     export QT_ANDROID_KEYSTORE_KEY_PASS="$KEY_PASS"
     SIGN_ARGS=(-DQT_ANDROID_SIGN_APK=ON)
 fi

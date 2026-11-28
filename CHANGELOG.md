@@ -51,6 +51,26 @@ All notable changes to SATER Map. Versions follow `bump_version.sh`.
   application minimised or the phone locked (foreground service, wake and
   Wi-Fi locks, exemption from battery saving asked); bearings received in
   the background are notified. White splash screens, the system's included.
+- Android: a Quit button (the phone's header, and the last item of its
+  menu; also the back gesture on the map, and a button in the background
+  notification) closes APRS - the modem finishing the frame on the air -
+  saves the mission, stops the background service and ends the
+  application, asking first while APRS is on. File > Quit on the desktop
+  closes APRS the same way.
+- New: every package from one GitHub Actions workflow, published as the
+  GitHub release of a version tag (.github/workflows/release.yml): the
+  Windows installer and a portable archive, .deb packages for Ubuntu 24.04
+  and 26.04 and for Raspberry Pi OS bookworm and trixie (32 and 64-bit), an
+  AppImage for the other Linux distributions, a universal macOS disk image
+  (Apple silicon and Intel), and the signed Android APK.
+- New: the portable Windows copy keeps its settings, presets, mission and
+  map tiles in its own folder (a portable.txt file beside the program).
+- New: macOS build (packaging/macos/make_dmg.sh) and AppImage
+  (packaging/appimage/make_appimage.sh).
+- Android: swiping SATER Map away from the recent applications did not end
+  it when it was on another page than the map, or with its menu open: the
+  window refused Qt's closing as if it were the back gesture, which
+  cancelled the quit, and the process ran on in the background with APRS.
 - PDF report: each section (a heading and its table, the map) whole on one
   page, tables inside the margins on every platform (their widths were in
   pixels, scaled by 4/3 on Android), page numbers; only a table taller than

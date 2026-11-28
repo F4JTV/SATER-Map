@@ -1,0 +1,21 @@
+﻿SATER Map - portable copy
+
+This file makes SATER Map keep everything in this folder, rather than in
+your user folders and the Windows registry:
+
+  settings\   the settings (SATER_Map\SATER_Map.ini)
+  data\       the station presets and the current mission
+  tiles\      the downloaded map tiles
+  cache\      the map tiles seen online
+
+Copy the whole folder to take SATER Map and its data elsewhere (a USB
+stick). Delete this file to have SATER Map use your user folders instead.
+
+
+SATER Map - copie portable
+
+Ce fichier fait garder à SATER Map tout dans ce dossier (réglages, présets,
+mission, tuiles cartographiques) plutôt que dans vos dossiers d'utilisateur
+et le registre de Windows. Copiez le dossier entier pour emporter SATER Map
+et ses données (une clé USB) ; supprimez ce fichier pour revenir au
+fonctionnement habituel.

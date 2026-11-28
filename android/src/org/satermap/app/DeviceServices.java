@@ -1,7 +1,7 @@
 // DeviceServices.java - what SATER Map asks of Android beyond its window:
 // the exemption from battery optimisation (Doze), the notification
-// permission, and a notification when a bearing arrives while the
-// application is not on screen.
+// permission, a notification when a bearing arrives while the application
+// is not on screen, and the end of the activity when it quits.
 //
 // Doze: with the screen off and the phone still, Android suspends the
 // network for every application that is not on its exemption list, a
@@ -26,6 +26,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
@@ -39,6 +41,23 @@ public class DeviceServices {
 
     public static synchronized void setContext(Context c) {
         context = c;
+    }
+
+    // The application quits (AndroidUi.cpp finishTask): the activity
+    // finished and its task taken off the recent applications. Posted to
+    // the main thread from here: Qt holds back its own calls there while
+    // the application is in the background - which is when the
+    // notification's Quit button is used.
+    public static synchronized void finishTask() {
+        final Context c = context;
+        if (!(c instanceof Activity)) return;
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                ((Activity) c).finishAndRemoveTask();
+            } catch (Exception e) {
+                Log.e(TAG, "finishTask: " + e);
+            }
+        });
     }
 
     public static synchronized boolean ignoringBatteryOptimizations() {

@@ -17,7 +17,7 @@ qt6-base-dev qt6-declarative-dev
 qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts
 qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtquick-dialogs
 qml6-module-qtqml-workerscript qml6-module-qtqml-models qml6-module-qt-labs-folderlistmodel
-libgl1-mesa-dev"
+libgl-dev"
 
 say()  { printf '  %s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }

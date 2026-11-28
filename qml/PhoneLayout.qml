@@ -89,6 +89,18 @@ Page {
                 color: mission.timerRunning ? window.mc.header : window.colourOf("dim")
                 TapHandler { onTapped: layout.pageIndex = 2 }
             }
+            // Quit: the application ends, APRS and the background service
+            // with it (asked first while APRS is on).
+            ToolButton {
+                objectName: "quitButton"
+                Accessible.name: qsTr("Quit")
+                contentItem: Item {
+                    implicitWidth: 24
+                    implicitHeight: 24
+                    Icon { anchors.centerIn: parent; width: 22; height: 22; kind: "power"; colour: window.mc.header }
+                }
+                onClicked: window.askQuit()
+            }
             ToolButton {
                 objectName: "menuButton"
                 // Drawn rather than the U+2630 glyph, which the phone's fonts
@@ -129,6 +141,9 @@ Page {
         MenuSeparator {}
         MenuItem { text: qsTr("New mission"); onTriggered: window.newMission() }
         MenuItem { text: qsTr("About"); onTriggered: aboutDialog.open() }
+        MenuSeparator {}
+        // As the header's button.
+        MenuItem { objectName: "quitItem"; text: qsTr("Quit"); onTriggered: window.askQuit() }
     }
 
     StackLayout {

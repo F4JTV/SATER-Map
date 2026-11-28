@@ -15,6 +15,12 @@
 // without it rather than not at all. A partial wake lock keeps the CPU
 // awake, a Wi-Fi lock the Wi-Fi (APRS-IS).
 //
+// Its notification has a Quit button. That button, and the application
+// swiped away from the recent tasks, ask the application to quit as its
+// own Quit does (APRS closed, the mission saved, the process ended:
+// nativeQuitRequested, registered by AndroidUi.cpp); should it not answer,
+// the process is ended here after a while.
+//
 // From AX25Chess; part of SATER Map.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -29,6 +35,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.graphics.drawable.Icon;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
@@ -39,6 +46,10 @@ public class KeepAliveService extends Service {
     private static final String TAG = "SaterMap.KeepAlive";
     private static final String CHANNEL_ID = "satermap.running";
     private static final int NOTIFICATION_ID = 2;
+    private static final String ACTION_QUIT = "org.satermap.app.QUIT";
+    // How long the application has to quit on its own (the modem may be
+    // finishing a frame) before the process is ended here.
+    private static final long QUIT_GRACE_MS = 6000;
     private static boolean running;
     private static String lastError = "";
     private static int runningTypes;
@@ -50,11 +61,16 @@ public class KeepAliveService extends Service {
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
 
+    // AndroidUi.cpp: the application quits cleanly. True when it took the
+    // request, or is ending already.
+    private static native boolean nativeQuitRequested();
+
     // ---- entry points from C++ (through the application context)
 
     // Start, or update the running service (its type, its texts): the
     // intent reaches onStartCommand again.
-    public static synchronized void start(Context context, boolean microphone, String title, String text, String channel) {
+    public static synchronized void start(Context context, boolean microphone, String title, String text, String channel,
+                                          String quitLabel) {
         if (context == null) return;
         try {
             stopRequested = false;
@@ -63,6 +79,7 @@ public class KeepAliveService extends Service {
             intent.putExtra("title", title);
             intent.putExtra("text", text);
             intent.putExtra("channel", channel);
+            intent.putExtra("quit", quitLabel);
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent);
             else context.startService(intent);
             ++pendingStarts;
@@ -110,11 +127,19 @@ public class KeepAliveService extends Service {
             stopSelf(startId);
             return START_NOT_STICKY;
         }
+        if (ACTION_QUIT.equals(intent.getAction())) {
+            // The notification's Quit button (a plain start: nothing to
+            // put in the foreground).
+            Log.i(TAG, "quit from the notification");
+            quitApplication();
+            return START_NOT_STICKY;
+        }
         boolean microphone = intent.getBooleanExtra("microphone", false);
         String title = intent.getStringExtra("title");
         String text = intent.getStringExtra("text");
         String channel = intent.getStringExtra("channel");
-        Notification notification = buildNotification(title, text, channel);
+        String quitLabel = intent.getStringExtra("quit");
+        Notification notification = buildNotification(title, text, channel, quitLabel);
         int types = serviceTypes(microphone);
         try {
             startForegroundWith(notification, types);
@@ -174,16 +199,39 @@ public class KeepAliveService extends Service {
 
     // The user swiped the application away from the recent tasks: that is
     // a quit. The service would keep the process alive (that is its job),
-    // but a Qt application cannot be entered a second time in the same
-    // process, so the next launch would hang on the splash screen. Stop
-    // the service and end the process; the next launch starts clean.
+    // and with it APRS, the modem and the radio.
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        Log.i(TAG, "task removed: shutting the process down");
+        Log.i(TAG, "task removed: quitting");
+        quitApplication();
+    }
+
+    // The application quits as from its own menu; the notification goes at
+    // once. The process is ended here if the application did not take the
+    // request, or has not ended it after QUIT_GRACE_MS: from a thread of
+    // its own, since Android's main thread is held while Qt shuts down
+    // (QtActivityBase.onDestroy waits for it), and a delayed task posted to
+    // it would never run.
+    private void quitApplication() {
+        boolean taken = false;
+        try {
+            taken = nativeQuitRequested();
+        } catch (Throwable t) {
+            Log.w(TAG, "quit: " + t);
+        }
         try { stopForeground(true); } catch (Exception ignored) {}
         stopSelf();
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-                () -> android.os.Process.killProcess(android.os.Process.myPid()), 300);
+        endProcessAfter(taken ? QUIT_GRACE_MS : 300);
+    }
+
+    private static void endProcessAfter(long ms) {
+        Thread thread = new Thread(() -> {
+            try { Thread.sleep(ms); } catch (InterruptedException ignored) {}
+            Log.i(TAG, "ending the process");
+            android.os.Process.killProcess(android.os.Process.myPid());
+        }, "SaterMap-quit");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     @Override
@@ -220,7 +268,7 @@ public class KeepAliveService extends Service {
         return types;
     }
 
-    private Notification buildNotification(String title, String text, String channelName) {
+    private Notification buildNotification(String title, String text, String channelName, String quitLabel) {
         NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26 && manager != null) {
             NotificationChannel channel = new NotificationChannel(CHANNEL_ID,
@@ -244,6 +292,12 @@ public class KeepAliveService extends Service {
                .setOngoing(true)
                .setOnlyAlertOnce(true);
         if (open != null) builder.setContentIntent(open);
+        // Quit: back here (onStartCommand), not through the activity.
+        Intent quit = new Intent(this, KeepAliveService.class).setAction(ACTION_QUIT);
+        PendingIntent quitIntent = PendingIntent.getService(this, 2, quit,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        builder.addAction(new Notification.Action.Builder(Icon.createWithResource(this, icon),
+                quitLabel != null && !quitLabel.isEmpty() ? quitLabel : "Quit", quitIntent).build());
         return builder.build();
     }
 }

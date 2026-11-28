@@ -3,7 +3,8 @@ rem ===========================================================================
 rem  SATER Map - complete Windows build
 rem
 rem  Configures, compiles, deploys the Qt runtime with the QML modules,
-rem  bundles the Visual C++ runtime and builds the installer, in one go.
+rem  bundles the Visual C++ runtime and builds the installer and the
+rem  portable archive, in one go.
 rem
 rem  Run it from the project root, in a "x64 Native Tools Command Prompt
 rem  for VS 2022" (or 2026). Needs, installed once:
@@ -17,6 +18,7 @@ rem  Options:
 rem    /clean        wipe the build directory first
 rem    /nobuild      skip configure and compile, deploy and package only
 rem    /noinstaller  stop after staging, do not run Inno Setup
+rem    /noportable   do not make the portable archive
 rem    /test         build and run the tests after compiling
 rem    /help         show this help
 rem ===========================================================================
@@ -25,7 +27,9 @@ setlocal enabledelayedexpansion
 title SATER Map - complete build
 
 rem ------------------------------------------------------- paths to adjust
-set "QT_DIR=C:\Qt\6.11.2\msvc2022_64"
+rem Qt's folder, unless QT_DIR is set before calling this script (the
+rem release workflow, .github\workflows\release.yml, does).
+if not defined QT_DIR set "QT_DIR=C:\Qt\6.11.2\msvc2022_64"
 
 set "BUILD_DIR=build"
 set "DIST=installer\dist"
@@ -34,6 +38,7 @@ rem ------------------------------------------------------------- arguments
 set DO_CLEAN=0
 set DO_BUILD=1
 set DO_INSTALLER=1
+set DO_PORTABLE=1
 set DO_TEST=0
 
 :parse
@@ -41,6 +46,7 @@ if "%~1"=="" goto parsed
 if /i "%~1"=="/clean"       set DO_CLEAN=1&      shift & goto parse
 if /i "%~1"=="/nobuild"     set DO_BUILD=0&      shift & goto parse
 if /i "%~1"=="/noinstaller" set DO_INSTALLER=0&  shift & goto parse
+if /i "%~1"=="/noportable"  set DO_PORTABLE=0&   shift & goto parse
 if /i "%~1"=="/test"        set DO_TEST=1&       shift & goto parse
 if /i "%~1"=="/?"           goto usage
 if /i "%~1"=="/help"        goto usage
@@ -125,6 +131,7 @@ if "%DO_CLEAN%"=="1" (
     if exist "%BUILD_DIR%" rmdir /s /q "%BUILD_DIR%"
     if exist "%DIST%"      rmdir /s /q "%DIST%"
     if exist "installer\output" rmdir /s /q "installer\output"
+    if exist "%BUILD_DIR%\portable" rmdir /s /q "%BUILD_DIR%\portable"
 )
 
 set "TESTS=OFF"
@@ -238,6 +245,45 @@ if "%DO_INSTALLER%"=="1" (
     echo      installer with: ISCC.exe /DAppVersion=%APP_VERSION% installer\SATER_Map.iss
 )
 
+rem --------------------------------------------------------------- portable
+rem The same program in a zip that runs from any folder, a USB stick
+rem included: the Visual C++ runtime DLLs beside the program instead of
+rem its installer, and portable.txt, with which SATER Map keeps its
+rem settings, presets, mission and map tiles in that folder rather than
+rem in the user's folders and the registry (src\platform\Portable.h).
+if "%DO_PORTABLE%"=="1" (
+    echo.
+    echo === Portable archive, version %APP_VERSION% ===
+    set "PORTABLE_ROOT=%BUILD_DIR%\portable"
+    set "PORTABLE=!PORTABLE_ROOT!\SATER_Map-%APP_VERSION%"
+    if exist "!PORTABLE_ROOT!" rmdir /s /q "!PORTABLE_ROOT!"
+    mkdir "!PORTABLE!"
+    xcopy /e /i /q /y "%DIST%" "!PORTABLE!" >nul
+    if exist "!PORTABLE!\vc_redist.x64.exe" del /q "!PORTABLE!\vc_redist.x64.exe"
+    set "CRT_FOUND=0"
+    if defined VCToolsRedistDir (
+        for /d %%D in ("!VCToolsRedistDir!x64\Microsoft.VC*.CRT") do (
+            copy /y "%%~D\*.dll" "!PORTABLE!\" >nul && set "CRT_FOUND=1"
+        )
+    )
+    if "!CRT_FOUND!"=="1" (
+        echo [ok] Visual C++ runtime DLLs beside the program
+    ) else (
+        echo [--] Visual C++ runtime DLLs not found: the portable copy will need
+        echo      the runtime already installed on the computer.
+    )
+    copy /y "installer\portable.txt" "!PORTABLE!\portable.txt" >nul
+    if not exist "installer\output" mkdir "installer\output"
+    set "ZIP=installer\output\SATER_Map-%APP_VERSION%-portable-win64.zip"
+    if exist "!ZIP!" del /q "!ZIP!"
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "Compress-Archive -Path '!PORTABLE!' -DestinationPath '!ZIP!'"
+    if errorlevel 1 (
+        echo [X] Could not make the portable archive.
+        goto fail
+    )
+    echo [ok] Portable: !ZIP!
+)
+
 echo.
 echo Done.
 endlocal
@@ -245,14 +291,15 @@ exit /b 0
 
 :usage
 echo.
-echo Usage: build_all.bat [/clean] [/nobuild] [/noinstaller] [/test]
+echo Usage: build_all.bat [/clean] [/nobuild] [/noinstaller] [/noportable] [/test]
 echo.
 echo   /clean        wipe the build directory first
 echo   /nobuild      skip configure and compile; deploy and package only
-echo   /noinstaller  stop after staging installer\dist
+echo   /noinstaller  do not build the installer
+echo   /noportable   do not make the portable archive
 echo   /test         build and run the tests after compiling
 echo.
-echo Adjust QT_DIR at the top of the file.
+echo Adjust QT_DIR at the top of the file, or set it before calling.
 endlocal
 exit /b 2
 
