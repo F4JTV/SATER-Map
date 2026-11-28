@@ -297,6 +297,13 @@ On Windows (PowerShell):
 Keep a copy of the keystore elsewhere: GitHub never shows a secret again, and
 a lost key means the next APK cannot update the installed one.
 
+The Android job checks the key before anything else
+(`scripts/ci/android_release.sh`) and says what is wrong with it: secrets
+that do not decode to a keystore (or were encoded twice), a wrong password,
+an alias the keystore does not hold (it lists the ones it does), a key with
+a password of its own. Spaces and line breaks at the ends of the password
+and alias, as a copy and paste leaves them, are dropped.
+
 ## Tests
 
 ```bash
